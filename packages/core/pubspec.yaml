@@ -1,0 +1,30 @@
+name: core
+description: Core package containing shared resources
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  
+  # Functional programming
+  dartz: ^0.10.1
+  equatable: ^2.0.5
+  
+  # Dependency injection
+  get_it: ^7.6.4
+  
+  # Local storage
+  hive: ^2.2.3
+  hive_flutter: ^1.1.0
+  path_provider: ^2.1.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^2.0.0
+  hive_generator: ^2.0.1
+  build_runner: ^2.4.6
