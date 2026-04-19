@@ -22,6 +22,17 @@ class _MeasurementDashboardPageState extends State<MeasurementDashboardPage> {
   String _searchQuery = '';
 
   @override
+  void initState() {
+    super.initState();
+    // Load customers when page is first created
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        context.read<HomeBloc>().add(LoadRecentCustomers());
+      }
+    });
+  }
+
+  @override
   void dispose() {
     _searchController.dispose();
     super.dispose();

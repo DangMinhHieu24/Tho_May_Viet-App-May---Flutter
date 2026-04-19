@@ -7,6 +7,7 @@ import 'package:home/home.dart';
 import 'package:home/di/injection.dart' as home_di;
 import 'package:home/presentation/bloc/home_bloc.dart';
 import 'package:home/presentation/bloc/home_event.dart';
+import 'package:home/presentation/widgets/alarm_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -46,6 +47,9 @@ class MyApp extends StatelessWidget {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
+      routes: {
+        '/alarm': (context) => const AlarmScreen(),
+      },
       home: BlocProvider(
         create: (context) => home_di.sl<HomeBloc>()..add(LoadRecentCustomers()),
         child: const HomePage(),

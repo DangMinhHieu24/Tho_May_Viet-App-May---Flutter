@@ -561,12 +561,18 @@ class _AddCustomerPageState extends State<AddCustomerPage> {
   }
 
   Future<void> _saveCustomer() async {
+    debugPrint('[AddCustomer] _saveCustomer called');
+    
     if (!_formKey.currentState!.validate()) {
+      debugPrint('[AddCustomer] Form validation failed');
       return;
     }
 
+    debugPrint('[AddCustomer] Form validation passed');
     final parsedMeasurements = _collectMeasurements();
     final hasAnyMeasurement = parsedMeasurements.values.any((value) => value != null);
+    debugPrint('[AddCustomer] Has any measurement: $hasAnyMeasurement');
+    debugPrint('[AddCustomer] Measurements: $parsedMeasurements');
 
     setState(() {
       _isSaving = true;
@@ -584,8 +590,14 @@ class _AddCustomerPageState extends State<AddCustomerPage> {
       measurements: const [],
     );
 
+    debugPrint('[AddCustomer] Customer created: ${customer.name}, id: ${customer.id}');
+    debugPrint('[AddCustomer] Calling addCustomer repository');
+    
     final result = await home_di.sl<CustomerRepository>().addCustomer(customer);
-    if (!mounted) return;
+    if (!mounted) {
+      debugPrint('[AddCustomer] Widget not mounted after addCustomer');
+      return;
+    }
 
     setState(() {
       _isSaving = false;
@@ -593,10 +605,14 @@ class _AddCustomerPageState extends State<AddCustomerPage> {
 
     result.fold(
       (failure) {
+        debugPrint('[AddCustomer] Failed to add customer: ${failure.message}');
         _showSnackBar('Không thể tạo khách hàng. Vui lòng thử lại.');
       },
       (_) async {
+        debugPrint('[AddCustomer] Customer added successfully');
+        
         if (hasAnyMeasurement) {
+          debugPrint('[AddCustomer] Adding measurements');
           final measurement = Measurement(
             id: DateTime.now().microsecondsSinceEpoch.toString(),
             customerId: customer.id,
@@ -613,18 +629,32 @@ class _AddCustomerPageState extends State<AddCustomerPage> {
             createdAt: DateTime.now(),
           );
 
+          debugPrint('[AddCustomer] Calling addMeasurement repository');
           final measurementResult = await home_di.sl<MeasurementRepository>().addMeasurement(measurement);
-          if (!mounted) return;
+          if (!mounted) {
+            debugPrint('[AddCustomer] Widget not mounted after addMeasurement');
+            return;
+          }
 
           measurementResult.fold(
-            (_) {
+            (failure) {
+              debugPrint('[AddCustomer] Failed to add measurement: ${failure.message}');
               _showSnackBar('Khách hàng đã tạo nhưng chưa lưu được số đo.');
             },
-            (_) {},
+            (_) {
+              debugPrint('[AddCustomer] Measurement added successfully');
+            },
           );
+        } else {
+          debugPrint('[AddCustomer] No measurements to add');
         }
 
-        if (!mounted) return;
+        if (!mounted) {
+          debugPrint('[AddCustomer] Widget not mounted before pop');
+          return;
+        }
+        
+        debugPrint('[AddCustomer] Popping with result true');
         Navigator.of(context).pop(true);
       },
     );

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:hive/hive.dart';
@@ -93,7 +94,35 @@ class _ReminderPageState extends State<ReminderPage> {
       const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
       const initSettings = InitializationSettings(android: androidSettings);
 
-      await _notifications.initialize(initSettings);
+      await _notifications.initialize(
+        initSettings,
+        onDidReceiveNotificationResponse: (NotificationResponse response) async {
+          debugPrint('[ReminderPage] Notification response: ${response.payload}');
+          debugPrint('[ReminderPage] Action ID: ${response.actionId}');
+          
+          if (response.actionId == 'dismiss') {
+            debugPrint('[ReminderPage] Dismiss action triggered');
+            return;
+          }
+          
+          if (response.payload != null) {
+            try {
+              final data = jsonDecode(response.payload!);
+              debugPrint('[ReminderPage] Launching alarm screen with data: $data');
+              
+              // Launch alarm activity via method channel
+              const platform = MethodChannel('com.example.lua_dao_app/alarm');
+              await platform.invokeMethod('launchAlarmActivity', {
+                'title': data['title'] ?? '',
+                'body': data['body'] ?? '',
+                'priority': data['priority'] ?? '',
+              });
+            } catch (e) {
+              debugPrint('[ReminderPage] Error launching alarm: $e');
+            }
+          }
+        },
+      );
 
       final androidPlugin = _notifications.resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin>();
@@ -108,6 +137,8 @@ class _ReminderPageState extends State<ReminderPage> {
             importance: Importance.max,
             playSound: true,
             enableVibration: true,
+            enableLights: true,
+            ledColor: Color(0xFFB01F64),
           ),
         );
 
@@ -228,7 +259,15 @@ class _ReminderPageState extends State<ReminderPage> {
   }
 
   Future<void> _cancelReminder(int id, String title) async {
-    await _notifications.cancel(id);
+    // Cancel native alarm
+    try {
+      const platform = MethodChannel('com.example.lua_dao_app/alarm');
+      await platform.invokeMethod('cancelAlarm', {'id': id});
+      debugPrint('[ReminderPage] Native alarm cancelled: $id');
+    } catch (e) {
+      debugPrint('[ReminderPage] Error cancelling native alarm: $e');
+    }
+    
     final box = await _openReminderBox();
     await box.delete(id);
     await _loadScheduledReminders();
@@ -239,9 +278,17 @@ class _ReminderPageState extends State<ReminderPage> {
     if (_scheduledReminders.isEmpty) {
       return;
     }
+    
+    // Cancel all native alarms
     for (final item in _scheduledReminders) {
-      await _notifications.cancel(item.id);
+      try {
+        const platform = MethodChannel('com.example.lua_dao_app/alarm');
+        await platform.invokeMethod('cancelAlarm', {'id': item.id});
+      } catch (e) {
+        debugPrint('[ReminderPage] Error cancelling native alarm ${item.id}: $e');
+      }
     }
+    
     final box = await _openReminderBox();
     await box.clear();
     await _loadScheduledReminders();
@@ -379,8 +426,8 @@ class _ReminderPageState extends State<ReminderPage> {
           }
         }
         
-        // Create notification details
-        const androidPlatformChannelSpecifics = AndroidNotificationDetails(
+        // Create notification details with full-screen intent
+        final androidPlatformChannelSpecifics = AndroidNotificationDetails(
           _channelId,
           _channelName,
           channelDescription: _channelDescription,
@@ -388,9 +435,19 @@ class _ReminderPageState extends State<ReminderPage> {
           priority: Priority.high,
           playSound: true,
           enableVibration: true,
+          fullScreenIntent: true,
+          category: AndroidNotificationCategory.alarm,
+          visibility: NotificationVisibility.public,
+          actions: <AndroidNotificationAction>[
+            AndroidNotificationAction(
+              'dismiss',
+              'Tắt',
+              cancelNotification: true,
+            ),
+          ],
         );
         
-        const platformChannelSpecifics = NotificationDetails(
+        final platformChannelSpecifics = NotificationDetails(
           android: androidPlatformChannelSpecifics,
         );
         
@@ -398,16 +455,60 @@ class _ReminderPageState extends State<ReminderPage> {
         final scheduledDate = tz.TZDateTime.from(scheduledDateTime, tz.local);
         debugPrint('[ReminderPage] Scheduling for: $scheduledDate');
         
-        await _notifications.zonedSchedule(
-          notificationId,
-          notificationTitle,
-          content,
-          scheduledDate,
-          platformChannelSpecifics,
-          androidAllowWhileIdle: true,
-          uiLocalNotificationDateInterpretation:
-              UILocalNotificationDateInterpretation.absoluteTime,
-        );
+        // Schedule native alarm for full-screen launch
+        try {
+          const platform = MethodChannel('com.example.lua_dao_app/alarm');
+          
+          // Check battery optimization first
+          try {
+            final isIgnoring = await platform.invokeMethod('checkBatteryOptimization');
+            debugPrint('[ReminderPage] Battery optimization ignored: $isIgnoring');
+            
+            if (isIgnoring == false) {
+              debugPrint('[ReminderPage] Requesting battery optimization exemption');
+              await platform.invokeMethod('requestBatteryOptimization');
+            }
+          } catch (e) {
+            debugPrint('[ReminderPage] Battery optimization check error: $e');
+          }
+          
+          // Check full-screen intent permission (Android 14+)
+          try {
+            final canUseFullScreen = await platform.invokeMethod('checkFullScreenIntentPermission');
+            debugPrint('[ReminderPage] Can use full-screen intent: $canUseFullScreen');
+            
+            if (canUseFullScreen == false) {
+              debugPrint('[ReminderPage] Requesting full-screen intent permission');
+              await platform.invokeMethod('requestFullScreenIntentPermission');
+            }
+          } catch (e) {
+            debugPrint('[ReminderPage] Full-screen intent check error: $e');
+          }
+          
+          final success = await platform.invokeMethod('scheduleAlarm', {
+            'id': notificationId,
+            'title': notificationTitle,
+            'body': content,
+            'priority': _selectedPriority,
+            'triggerAtMillis': scheduledDateTime.millisecondsSinceEpoch,
+          });
+          
+          debugPrint('[ReminderPage] Native alarm scheduled: $success');
+          
+          if (success != true) {
+            throw Exception('Failed to schedule alarm');
+          }
+        } catch (e) {
+          debugPrint('[ReminderPage] Error scheduling native alarm: $e');
+          if (!mounted) {
+            return;
+          }
+          setState(() {
+            _isSaving = false;
+          });
+          _showMessage('Không thể đặt lịch nhắc.\n\nVui lòng kiểm tra:\n1. Quyền "Đặt lịch chính xác" trong Cài đặt\n2. Tắt "Tối ưu pin" cho ứng dụng\n3. Quyền "Hiển thị toàn màn hình" (Android 14+)');
+          return;
+        }
         
         debugPrint('[ReminderPage] Notification scheduled successfully');
       } catch (e, stackTrace) {
@@ -1592,59 +1693,156 @@ class _SimpleTimePickerState extends State<_SimpleTimePicker> {
 
   @override
   Widget build(BuildContext context) {
-    return Center(
+    final screenWidth = MediaQuery.of(context).size.width;
+    final screenHeight = MediaQuery.of(context).size.height;
+    final isSmallScreen = screenWidth < 360;
+    final isLandscape = screenWidth > screenHeight;
+    
+    // Wider, more balanced layout
+    final dialogPadding = isLandscape ? 14.0 : 16.0;
+    final pickerHeight = isSmallScreen ? 145.0 : (isLandscape ? 155.0 : 165.0);
+    
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: EdgeInsets.symmetric(
+        horizontal: isLandscape ? 50 : 20,
+        vertical: 16,
+      ),
       child: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 24),
+        constraints: BoxConstraints(
+          maxWidth: isLandscape ? 580 : 460,
+          maxHeight: screenHeight * 0.82,
+        ),
         decoration: BoxDecoration(
           color: const Color(0xFFFFFCFD),
-          borderRadius: BorderRadius.circular(32),
+          borderRadius: BorderRadius.circular(20),
           border: Border.all(color: const Color(0xFFF0DCE4), width: 1.5),
           boxShadow: const [
             BoxShadow(
               color: Color(0x1FB01F64),
-              blurRadius: 24,
-              offset: Offset(0, 8),
+              blurRadius: 20,
+              offset: Offset(0, 6),
             ),
           ],
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const SizedBox(height: 24),
-            Row(
-              children: [
-                const SizedBox(width: 24),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFFEFF5),
-                    borderRadius: BorderRadius.circular(16),
+            SizedBox(height: dialogPadding),
+            // Header
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: dialogPadding + 4),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFEFF5),
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                    child: const Icon(
+                      Icons.access_time_rounded,
+                      color: Color(0xFFB01F64),
+                      size: 18,
+                    ),
                   ),
-                  child: const Icon(
-                    Icons.access_time_rounded,
-                    color: Color(0xFFB01F64),
-                    size: 28,
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Chọn giờ nhắc',
+                      style: AppTextStyles.titleLarge.copyWith(
+                        color: const Color(0xFF3A2D32),
+                        fontWeight: FontWeight.w800,
+                        fontSize: isSmallScreen ? 18 : 19,
+                      ),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 14),
-                Text(
-                  'Chọn giờ nhắc',
-                  style: AppTextStyles.headlineMedium.copyWith(
-                    color: const Color(0xFF3A2D32),
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
-            const SizedBox(height: 28),
+            SizedBox(height: dialogPadding - 2),
+            // Display selected time
+            Container(
+              margin: EdgeInsets.symmetric(horizontal: dialogPadding + 4),
+              padding: EdgeInsets.symmetric(
+                vertical: isSmallScreen ? 9 : 11,
+                horizontal: 14,
+              ),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFEFF5),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFEBCFDB), width: 2),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _selectedHour.toString().padLeft(2, '0'),
+                    style: TextStyle(
+                      fontFamily: 'Roboto',
+                      fontSize: isSmallScreen ? 30 : 34,
+                      fontWeight: FontWeight.w800,
+                      color: const Color(0xFFB01F64),
+                      height: 1.0,
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    child: Text(
+                      ':',
+                      style: TextStyle(
+                        fontFamily: 'Roboto',
+                        fontSize: isSmallScreen ? 30 : 34,
+                        fontWeight: FontWeight.w800,
+                        color: const Color(0xFFB01F64),
+                        height: 1.0,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    _selectedMinute.toString().padLeft(2, '0'),
+                    style: TextStyle(
+                      fontFamily: 'Roboto',
+                      fontSize: isSmallScreen ? 30 : 34,
+                      fontWeight: FontWeight.w800,
+                      color: const Color(0xFFB01F64),
+                      height: 1.0,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: isSmallScreen ? 9 : 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF6D4EA2),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      _selectedPeriod == DayPeriod.am ? 'Sáng' : 'Chiều',
+                      style: TextStyle(
+                        fontFamily: 'Roboto',
+                        fontSize: isSmallScreen ? 12 : 13,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(height: dialogPadding - 2),
+            // Pickers
             SizedBox(
-              height: 200,
+              height: pickerHeight,
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const SizedBox(width: 20),
+                  SizedBox(width: dialogPadding + 2),
                   Expanded(
-                    child: _buildScrollPicker(
+                    child: _buildSimpleScrollPicker(
                       controller: _hourController,
                       itemCount: 12,
                       onSelectedItemChanged: (index) {
@@ -1653,22 +1851,13 @@ class _SimpleTimePickerState extends State<_SimpleTimePicker> {
                         });
                       },
                       itemBuilder: (index) => (index + 1).toString().padLeft(2, '0'),
+                      label: 'Giờ',
+                      isSmallScreen: isSmallScreen,
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Text(
-                      ':',
-                      style: AppTextStyles.headlineLarge.copyWith(
-                        color: const Color(0xFFB01F64),
-                        fontWeight: FontWeight.w800,
-                        fontSize: 48,
-                        height: 1,
-                      ),
-                    ),
-                  ),
+                  const SizedBox(width: 10),
                   Expanded(
-                    child: _buildScrollPicker(
+                    child: _buildSimpleScrollPicker(
                       controller: _minuteController,
                       itemCount: 60,
                       onSelectedItemChanged: (index) {
@@ -1677,26 +1866,29 @@ class _SimpleTimePickerState extends State<_SimpleTimePicker> {
                         });
                       },
                       itemBuilder: (index) => index.toString().padLeft(2, '0'),
+                      label: 'Phút',
+                      isSmallScreen: isSmallScreen,
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  _buildPeriodToggle(),
-                  const SizedBox(width: 20),
+                  const SizedBox(width: 10),
+                  _buildPeriodToggle(isSmallScreen),
+                  SizedBox(width: dialogPadding + 2),
                 ],
               ),
             ),
-            const SizedBox(height: 32),
+            SizedBox(height: dialogPadding),
+            // Buttons
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
+              padding: EdgeInsets.symmetric(horizontal: dialogPadding + 4),
               child: Row(
                 children: [
                   Expanded(
                     child: TextButton(
                       onPressed: () => Navigator.of(context).pop(),
                       style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(20),
+                          borderRadius: BorderRadius.circular(13),
                         ),
                       ),
                       child: Text(
@@ -1704,11 +1896,12 @@ class _SimpleTimePickerState extends State<_SimpleTimePicker> {
                         style: AppTextStyles.titleMedium.copyWith(
                           color: const Color(0xFF8E647A),
                           fontWeight: FontWeight.w700,
+                          fontSize: 15,
                         ),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 10),
                   Expanded(
                     flex: 2,
                     child: ElevatedButton(
@@ -1716,9 +1909,9 @@ class _SimpleTimePickerState extends State<_SimpleTimePicker> {
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFFB01F64),
                         foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(20),
+                          borderRadius: BorderRadius.circular(13),
                         ),
                         elevation: 0,
                       ),
@@ -1727,6 +1920,7 @@ class _SimpleTimePickerState extends State<_SimpleTimePicker> {
                         style: AppTextStyles.titleMedium.copyWith(
                           color: Colors.white,
                           fontWeight: FontWeight.w800,
+                          fontSize: 15,
                         ),
                       ),
                     ),
@@ -1734,10 +1928,74 @@ class _SimpleTimePickerState extends State<_SimpleTimePicker> {
                 ],
               ),
             ),
-            const SizedBox(height: 24),
+            SizedBox(height: dialogPadding),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildSimpleScrollPicker({
+    required FixedExtentScrollController controller,
+    required int itemCount,
+    required ValueChanged<int> onSelectedItemChanged,
+    required String Function(int) itemBuilder,
+    required String label,
+    required bool isSmallScreen,
+  }) {
+    final itemHeight = isSmallScreen ? 44.0 : 48.0;
+    final fontSize = isSmallScreen ? 21.0 : 23.0;
+    
+    return Column(
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            fontFamily: 'Roboto',
+            fontSize: isSmallScreen ? 13 : 14,
+            fontWeight: FontWeight.w600,
+            color: const Color(0xFF8E647A),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Expanded(
+          child: Container(
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFF8FA),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xFFEBCFDB), width: 1.5),
+            ),
+            child: ListWheelScrollView.useDelegate(
+              controller: controller,
+              itemExtent: itemHeight,
+              perspective: 0.009,
+              diameterRatio: 1.2,
+              physics: const FixedExtentScrollPhysics(),
+              onSelectedItemChanged: onSelectedItemChanged,
+              childDelegate: ListWheelChildLoopingListDelegate(
+                children: List.generate(itemCount, (index) {
+                  return Center(
+                    child: MediaQuery(
+                      data: MediaQuery.of(context).copyWith(textScaleFactor: 1.0),
+                      child: Text(
+                        itemBuilder(index),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontFamily: 'Roboto',
+                          color: const Color(0xFF2D2428),
+                          fontWeight: FontWeight.w700,
+                          fontSize: fontSize,
+                          height: 1.0,
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1757,7 +2015,7 @@ class _SimpleTimePickerState extends State<_SimpleTimePicker> {
         children: [
           Center(
             child: Container(
-              height: 60,
+              height: 56,
               decoration: BoxDecoration(
                 color: const Color(0xFFFFEFF5),
                 borderRadius: BorderRadius.circular(16),
@@ -1767,21 +2025,28 @@ class _SimpleTimePickerState extends State<_SimpleTimePicker> {
           ),
           ListWheelScrollView.useDelegate(
             controller: controller,
-            itemExtent: 60,
-            perspective: 0.003,
-            diameterRatio: 1.5,
+            itemExtent: 56,
+            perspective: 0.005,
+            diameterRatio: 2.0,
             physics: const FixedExtentScrollPhysics(),
             onSelectedItemChanged: onSelectedItemChanged,
             childDelegate: ListWheelChildBuilderDelegate(
               childCount: itemCount,
               builder: (context, index) {
                 return Center(
-                  child: Text(
-                    itemBuilder(index),
-                    style: AppTextStyles.displayLarge.copyWith(
-                      color: const Color(0xFF2D2428),
-                      fontWeight: FontWeight.w800,
-                      fontSize: 36,
+                  child: MediaQuery(
+                    data: MediaQuery.of(context).copyWith(textScaleFactor: 1.0),
+                    child: Text(
+                      itemBuilder(index),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontFamily: 'Roboto',
+                        color: Color(0xFF2D2428),
+                        fontWeight: FontWeight.w700,
+                        fontSize: 28,
+                        height: 1.2,
+                        letterSpacing: 0,
+                      ),
                     ),
                   ),
                 );
@@ -1793,18 +2058,35 @@ class _SimpleTimePickerState extends State<_SimpleTimePicker> {
     );
   }
 
-  Widget _buildPeriodToggle() {
+  Widget _buildPeriodToggle(bool isSmallScreen) {
+    final buttonWidth = isSmallScreen ? 74.0 : 80.0;
+    final buttonHeight = isSmallScreen ? 54.0 : 58.0;
+    
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        _buildPeriodButton('Sáng', DayPeriod.am),
-        const SizedBox(height: 12),
-        _buildPeriodButton('Chiều', DayPeriod.pm),
+        Text(
+          'Buổi',
+          style: TextStyle(
+            fontFamily: 'Roboto',
+            fontSize: isSmallScreen ? 13 : 14,
+            fontWeight: FontWeight.w600,
+            color: const Color(0xFF8E647A),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Column(
+          children: [
+            _buildPeriodButton('Sáng', DayPeriod.am, buttonWidth, buttonHeight, isSmallScreen),
+            const SizedBox(height: 6),
+            _buildPeriodButton('Chiều', DayPeriod.pm, buttonWidth, buttonHeight, isSmallScreen),
+          ],
+        ),
       ],
     );
   }
 
-  Widget _buildPeriodButton(String label, DayPeriod period) {
+  Widget _buildPeriodButton(String label, DayPeriod period, double width, double height, bool isSmallScreen) {
     final isSelected = _selectedPeriod == period;
     return GestureDetector(
       onTap: () {
@@ -1814,31 +2096,24 @@ class _SimpleTimePickerState extends State<_SimpleTimePicker> {
       },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
-        width: 70,
-        height: 56,
+        width: width,
+        height: height,
         decoration: BoxDecoration(
           color: isSelected ? const Color(0xFF6D4EA2) : const Color(0xFFF2EDFD),
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: isSelected ? const Color(0xFF6D4EA2) : const Color(0xFFD9C9E8),
-            width: 2,
+            color: isSelected ? const Color(0xFF6D4EA2) : const Color(0xFFE0D4F0),
+            width: 1.8,
           ),
-          boxShadow: isSelected
-              ? [
-                  const BoxShadow(
-                    color: Color(0x336D4EA2),
-                    blurRadius: 12,
-                    offset: Offset(0, 4),
-                  ),
-                ]
-              : null,
         ),
         child: Center(
           child: Text(
             label,
-            style: AppTextStyles.titleMedium.copyWith(
+            style: TextStyle(
+              fontFamily: 'Roboto',
+              fontSize: isSmallScreen ? 15 : 16,
+              fontWeight: FontWeight.w700,
               color: isSelected ? Colors.white : const Color(0xFF6D4EA2),
-              fontWeight: FontWeight.w800,
             ),
           ),
         ),

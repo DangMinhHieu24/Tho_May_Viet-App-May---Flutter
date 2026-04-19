@@ -1,11 +1,22 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:core/core.dart';
+import '../../di/injection.dart' as home_di;
+import '../../domain/entities/customer.dart';
+import '../../domain/entities/measurement.dart';
+import '../../domain/repositories/customer_repository.dart';
+import '../../domain/repositories/measurement_repository.dart';
 import '../bloc/home_bloc.dart';
 import '../bloc/home_state.dart';
+import '../bloc/home_event.dart';
 
 class MeasurementInputSection extends StatefulWidget {
-  const MeasurementInputSection({super.key});
+  final VoidCallback? onCustomerSaved;
+  
+  const MeasurementInputSection({
+    super.key,
+    this.onCustomerSaved,
+  });
 
   @override
   State<MeasurementInputSection> createState() => _MeasurementInputSectionState();
@@ -143,6 +154,7 @@ class _MeasurementInputSectionState extends State<MeasurementInputSection> {
         return _MeasurementResultSheet(
           enteredMetrics: enteredMetrics,
           calculatedMetrics: calculatedMetrics,
+          onCustomerSaved: widget.onCustomerSaved,
         );
       },
     );
@@ -395,10 +407,12 @@ class _MeasurementMetric {
 class _MeasurementResultSheet extends StatefulWidget {
   final List<_MeasurementMetric> enteredMetrics;
   final List<_MeasurementMetric> calculatedMetrics;
+  final VoidCallback? onCustomerSaved;
 
   const _MeasurementResultSheet({
     required this.enteredMetrics,
     required this.calculatedMetrics,
+    this.onCustomerSaved,
   });
 
   @override
@@ -413,6 +427,7 @@ class _MeasurementResultSheetState extends State<_MeasurementResultSheet> {
   final _shirtLengthController = TextEditingController();
   final _pantLengthController = TextEditingController();
   final _waistbandController = TextEditingController();
+  bool _isSaving = false;
 
   @override
   void dispose() {
@@ -440,6 +455,244 @@ class _MeasurementResultSheetState extends State<_MeasurementResultSheet> {
       }
     }
     return '--';
+  }
+
+  Future<void> _saveCustomerProfile(BuildContext context) async {
+    if (_isSaving) {
+      debugPrint('[MeasurementResult] Already saving, ignoring tap');
+      return;
+    }
+
+    final customerName = _customerNameController.text.trim();
+    
+    // Validate: Require customer name
+    if (customerName.isEmpty) {
+      debugPrint('[MeasurementResult] Customer name is empty');
+      if (!mounted) return;
+      showDialog(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Row(
+            children: [
+              const Icon(Icons.warning_amber_rounded, color: Color(0xFFAB2C5D), size: 28),
+              const SizedBox(width: 10),
+              const Text('Thiếu thông tin'),
+            ],
+          ),
+          content: const Text('Vui lòng nhập tên khách hàng để lưu hồ sơ.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              style: TextButton.styleFrom(
+                foregroundColor: const Color(0xFFAB2C5D),
+              ),
+              child: const Text('OK', style: TextStyle(fontWeight: FontWeight.w700)),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _isSaving = true;
+    });
+
+    debugPrint('[MeasurementResult] Starting save customer profile');
+    debugPrint('[MeasurementResult] Customer name: $customerName');
+    
+    // Parse measurements from calculated metrics
+    final bust = _parseMetricValue(_valueFor(['Ngực', 'Vòng ngực']));
+    final waist = _parseMetricValue(_valueFor(['Eo', 'Vòng eo']));
+    final hip = _parseMetricValue(_valueFor(['Mông', 'Vòng mông']));
+    final tung = _parseMetricValue(_valueFor(['Vòng Tùng', 'Tùng']));
+    final day = _parseMetricValue(_valueFor(['Hạ Đáy', 'Đáy']));
+    
+    // Parse optional measurements
+    final knee = _parseOptional(_kneeController.text);
+    final calf = _parseOptional(_calfController.text);
+    final shirtLength = _parseOptional(_shirtLengthController.text);
+    final pantLength = _parseOptional(_pantLengthController.text);
+    final waistband = _parseOptional(_waistbandController.text);
+    final phone = _phoneController.text.trim();
+
+    debugPrint('[MeasurementResult] Measurements: bust=$bust, waist=$waist, hip=$hip, tung=$tung, day=$day');
+    debugPrint('[MeasurementResult] Optional: knee=$knee, calf=$calf, shirt=$shirtLength, pant=$pantLength, waistband=$waistband');
+
+    // Create customer
+    final customer = Customer(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      name: customerName,
+      phoneNumber: phone.isEmpty ? null : phone,
+      avatarUrl: null,
+      note: null,
+      lastVisit: DateTime.now(),
+      measurements: const [],
+    );
+
+    debugPrint('[MeasurementResult] Customer created with ID: ${customer.id}');
+    debugPrint('[MeasurementResult] Calling CustomerRepository.addCustomer');
+    
+    try {
+      final customerResult = await home_di.sl<CustomerRepository>().addCustomer(customer);
+      
+      if (!mounted) {
+        debugPrint('[MeasurementResult] Widget not mounted after addCustomer');
+        return;
+      }
+      
+      await customerResult.fold(
+        (failure) async {
+          debugPrint('[MeasurementResult] Failed to save customer: ${failure.message}');
+          setState(() {
+            _isSaving = false;
+          });
+          
+          showDialog(
+            context: context,
+            builder: (dialogContext) => AlertDialog(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              title: const Text('Lỗi'),
+              content: Text('Không thể lưu khách hàng: ${failure.message}'),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: const Text('OK'),
+                ),
+              ],
+            ),
+          );
+        },
+        (_) async {
+          debugPrint('[MeasurementResult] Customer saved successfully, now saving measurements');
+          
+          // Create measurement
+          final measurement = Measurement(
+            id: DateTime.now().microsecondsSinceEpoch.toString(),
+            customerId: customer.id,
+            bust: bust ?? 0,
+            waist: waist ?? 0,
+            hips: hip ?? 0,
+            skirtRound: tung,
+            hipDrop: day ?? 0,
+            knee: knee,
+            legOpening: calf,
+            shirtLength: shirtLength,
+            pantsLength: pantLength,
+            elastic: waistband,
+            createdAt: DateTime.now(),
+          );
+
+          debugPrint('[MeasurementResult] Measurement created with ID: ${measurement.id}');
+          debugPrint('[MeasurementResult] Calling MeasurementRepository.addMeasurement');
+          
+          final measurementResult = await home_di.sl<MeasurementRepository>().addMeasurement(measurement);
+          
+          if (!mounted) {
+            debugPrint('[MeasurementResult] Widget not mounted after addMeasurement');
+            return;
+          }
+          
+          measurementResult.fold(
+            (failure) {
+              debugPrint('[MeasurementResult] Failed to save measurement: ${failure.message}');
+            },
+            (_) {
+              debugPrint('[MeasurementResult] Measurement saved successfully');
+            },
+          );
+
+          // Reload home data and navigate to customer list
+          try {
+            debugPrint('[MeasurementResult] Attempting to reload home data');
+            final navigator = Navigator.of(context);
+            final scaffoldMessenger = ScaffoldMessenger.of(context);
+            
+            setState(() {
+              _isSaving = false;
+            });
+
+            // Close sheet first
+            debugPrint('[MeasurementResult] Closing sheet');
+            navigator.pop();
+            
+            // Navigate to customer list tab
+            debugPrint('[MeasurementResult] Navigating to customer list');
+            widget.onCustomerSaved?.call();
+            
+            // Try to reload after a short delay to ensure we're in the customer list tab
+            Future.delayed(const Duration(milliseconds: 100), () {
+              try {
+                // This will work if we're back in the home page context
+                if (navigator.context.mounted) {
+                  navigator.context.read<HomeBloc>().add(LoadRecentCustomers());
+                  debugPrint('[MeasurementResult] Home data reload triggered');
+                }
+              } catch (e) {
+                debugPrint('[MeasurementResult] Could not reload home data: $e');
+              }
+            });
+            
+            // Show success message after navigating
+            Future.delayed(const Duration(milliseconds: 300), () {
+              if (navigator.context.mounted) {
+                debugPrint('[MeasurementResult] Showing success message');
+                scaffoldMessenger.showSnackBar(
+                  SnackBar(
+                    content: Text('✓ Đã lưu hồ sơ cho $customerName'),
+                    backgroundColor: const Color(0xFF4CAF50),
+                    behavior: SnackBarBehavior.floating,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    duration: const Duration(seconds: 2),
+                  ),
+                );
+              }
+            });
+          } catch (e) {
+            debugPrint('[MeasurementResult] Error during cleanup: $e');
+          }
+        },
+      );
+    } catch (e, stackTrace) {
+      debugPrint('[MeasurementResult] Exception during save: $e');
+      debugPrint('[MeasurementResult] Stack trace: $stackTrace');
+      
+      if (!mounted) return;
+      
+      setState(() {
+        _isSaving = false;
+      });
+      
+      showDialog(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: const Text('Lỗi'),
+          content: Text('Đã xảy ra lỗi: $e'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+    }
+  }
+
+  double? _parseMetricValue(String value) {
+    if (value == '--') return null;
+    final cleaned = value.replaceAll(' cm', '').replaceAll(',', '.').trim();
+    return double.tryParse(cleaned);
+  }
+
+  double? _parseOptional(String raw) {
+    final normalized = raw.trim().replaceAll(',', '.');
+    if (normalized.isEmpty) return null;
+    final value = double.tryParse(normalized);
+    if (value == null || value <= 0) return null;
+    return value;
   }
 
   @override
@@ -596,17 +849,27 @@ class _MeasurementResultSheetState extends State<_MeasurementResultSheet> {
                         ],
                       ),
                       child: ElevatedButton.icon(
-                        onPressed: () => Navigator.of(context).pop(),
+                        onPressed: _isSaving ? null : () => _saveCustomerProfile(context),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: Colors.transparent,
                           shadowColor: Colors.transparent,
+                          disabledBackgroundColor: Colors.transparent,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(9999),
                           ),
                         ),
-                        icon: const Icon(Icons.save_alt_rounded, color: Colors.white, size: 23),
+                        icon: _isSaving
+                            ? const SizedBox(
+                                width: 23,
+                                height: 23,
+                                child: CircularProgressIndicator(
+                                  color: Colors.white,
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.save_alt_rounded, color: Colors.white, size: 23),
                         label: Text(
-                          'Lưu Hồ Sơ Khách Hàng',
+                          _isSaving ? 'Đang lưu...' : 'Lưu Hồ Sơ Khách Hàng',
                           style: AppTextStyles.titleSmall.copyWith(
                             color: Colors.white,
                             fontWeight: FontWeight.w700,
@@ -875,66 +1138,65 @@ class _MeasurementInputFieldState extends State<_MeasurementInputField> {
               ]
             : null,
       ),
-      child: Row(
+      child: Stack(
         children: [
-          Padding(
-            padding: const EdgeInsets.only(left: 10, right: 8),
-            child: Container(
-              width: 26,
-              height: 26,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: _isFocused
-                      ? [const Color(0xFFFFD0E0), const Color(0xFFFFBED3)]
-                      : [const Color(0xFFFFE4EE), const Color(0xFFFFD9E6)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius: BorderRadius.circular(8),
-              ),
+          // Icon mờ làm background - căn giữa hoàn toàn
+          Positioned.fill(
+            child: Align(
+              alignment: Alignment.center,
               child: Icon(
                 widget.icon,
-                color: const Color(0xFFAB2C5D),
-                size: 14,
+                color: const Color(0xFFFFD0E0).withValues(alpha: 0.12),
+                size: 36,
               ),
             ),
           ),
-          Expanded(
-            child: Focus(
-              onFocusChange: (focused) {
-                setState(() => _isFocused = focused);
-              },
-              child: TextField(
-                controller: widget.controller,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(
-                  hintText: '00',
-                  hintStyle: TextStyle(
-                    color: const Color(0xFFDDBFC5).withValues(alpha: 0.5),
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  contentPadding: EdgeInsets.zero,
-                ),
-                style: AppTextStyles.bodyMedium.copyWith(
-                  color: const Color(0xFF2B1A24),
-                  fontWeight: FontWeight.w700,
-                  fontSize: 16,
-                ),
-              ),
-            ),
-          ),
+          
+          // Content layer
           Padding(
-            padding: const EdgeInsets.only(right: 10),
-            child: Text(
-              'cm',
-              style: AppTextStyles.labelSmall.copyWith(
-                color: const Color(0xFF8A7176),
-                fontWeight: FontWeight.w700,
-              ),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Focus(
+                    onFocusChange: (focused) {
+                      setState(() => _isFocused = focused);
+                    },
+                    child: TextField(
+                      controller: widget.controller,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      textAlign: TextAlign.center,
+                      decoration: InputDecoration(
+                        hintText: '00',
+                        hintStyle: TextStyle(
+                          color: const Color(0xFFDDBFC5).withValues(alpha: 0.5),
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        contentPadding: EdgeInsets.zero,
+                      ),
+                      style: AppTextStyles.bodyMedium.copyWith(
+                        color: const Color(0xFF2B1A24),
+                        fontWeight: FontWeight.w800,
+                        fontSize: 20,
+                        letterSpacing: 0.8,
+                        height: 1.2,
+                      ),
+                    ),
+                  ),
+                ),
+                Text(
+                  'cm',
+                  style: AppTextStyles.labelSmall.copyWith(
+                    color: const Color(0xFF8A7176),
+                    fontWeight: FontWeight.w700,
+                    fontSize: 11,
+                  ),
+                ),
+              ],
             ),
           ),
         ],

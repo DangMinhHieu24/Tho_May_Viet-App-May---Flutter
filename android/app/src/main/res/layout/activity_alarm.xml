@@ -1,0 +1,217 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/alarm_bg_gradient">
+
+    <!-- Main content wrapper -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:gravity="center_horizontal"
+        android:paddingTop="50dp"
+        android:paddingBottom="45dp"
+        android:paddingStart="28dp"
+        android:paddingEnd="28dp">
+
+        <!-- TOP: Time section -->
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:gravity="center"
+            android:paddingTop="10dp">
+
+            <TextClock
+                android:id="@+id/currentTime"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:format12Hour="hh:mm"
+                android:format24Hour="HH:mm"
+                android:textSize="48sp"
+                android:textColor="#F2FFFFFF"
+                android:fontFamily="sans-serif-light"
+                android:letterSpacing="-0.01" />
+
+            <TextView
+                android:id="@+id/currentDate"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Chủ Nhật, 19 Tháng 4"
+                android:textSize="13sp"
+                android:textColor="#59FFFFFF"
+                android:letterSpacing="0.02" />
+        </LinearLayout>
+
+        <!-- CENTER: Alarm section (pushed up with negative margin) -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:gravity="center"
+            android:layout_marginTop="-60dp">
+
+            <!-- Icon container with glow layers -->
+            <RelativeLayout
+                android:layout_width="280dp"
+                android:layout_height="280dp"
+                android:layout_marginBottom="4dp">
+
+                <!-- Glow layer 3 (outermost) -->
+                <View
+                    android:id="@+id/glowOuter"
+                    android:layout_width="280dp"
+                    android:layout_height="280dp"
+                    android:layout_centerInParent="true"
+                    android:background="@drawable/glow_outer" />
+
+                <!-- Glow layer 2 (middle) -->
+                <View
+                    android:id="@+id/glowMiddle"
+                    android:layout_width="220dp"
+                    android:layout_height="220dp"
+                    android:layout_centerInParent="true"
+                    android:background="@drawable/glow_middle" />
+
+                <!-- Glow layer 1 (inner) -->
+                <View
+                    android:id="@+id/glowInner"
+                    android:layout_width="180dp"
+                    android:layout_height="180dp"
+                    android:layout_centerInParent="true"
+                    android:background="@drawable/glow_inner" />
+
+                <!-- Icon circle background -->
+                <View
+                    android:layout_width="180dp"
+                    android:layout_height="180dp"
+                    android:layout_centerInParent="true"
+                    android:background="@drawable/icon_circle_bg"
+                    android:elevation="4dp" />
+
+                <!-- Bell icon -->
+                <ImageView
+                    android:id="@+id/bellIcon"
+                    android:layout_width="90dp"
+                    android:layout_height="90dp"
+                    android:layout_centerInParent="true"
+                    android:src="@drawable/ic_alarm_bell"
+                    android:tint="#FFFFFF"
+                    android:elevation="5dp"
+                    android:contentDescription="Alarm bell" />
+            </RelativeLayout>
+
+            <!-- Alarm label (very close to icon) -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:text="NHẮC NHỞ"
+                android:textSize="14sp"
+                android:textColor="#73FFFFFF"
+                android:letterSpacing="0.25"
+                android:textStyle="bold" />
+
+            <!-- Message card (very close to label) -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:gravity="center"
+                android:background="@drawable/message_card_bg"
+                android:paddingTop="26dp"
+                android:paddingBottom="26dp"
+                android:paddingStart="30dp"
+                android:paddingEnd="30dp"
+                android:layout_marginStart="25dp"
+                android:layout_marginEnd="25dp"
+                android:elevation="2dp">
+
+                <!-- Priority badge -->
+                <TextView
+                    android:id="@+id/priorityBadge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="15dp"
+                    android:paddingStart="18dp"
+                    android:paddingEnd="18dp"
+                    android:paddingTop="7dp"
+                    android:paddingBottom="7dp"
+                    android:background="@drawable/priority_badge_bg"
+                    android:text="GIAO GẤP"
+                    android:textSize="11sp"
+                    android:textColor="#FFAAC8"
+                    android:letterSpacing="0.14"
+                    android:textStyle="bold" />
+
+                <!-- Message text -->
+                <TextView
+                    android:id="@+id/messageText"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Giao váy lụa cho chị Lan"
+                    android:textSize="22sp"
+                    android:textColor="#F2FFFFFF"
+                    android:gravity="center"
+                    android:lineSpacingExtra="6dp"
+                    android:letterSpacing="-0.01"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- BOTTOM: Swipe section -->
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:gravity="center"
+            android:paddingBottom="5dp">
+
+            <!-- Swipe indicator circle with arrow -->
+            <RelativeLayout
+                android:id="@+id/swipeIndicator"
+                android:layout_width="80dp"
+                android:layout_height="80dp"
+                android:layout_marginBottom="18dp"
+                android:background="@drawable/swipe_indicator_bg"
+                android:elevation="12dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_centerInParent="true"
+                    android:text="↑"
+                    android:textSize="36sp"
+                    android:textColor="#A6FFFFFF" />
+            </RelativeLayout>
+
+            <!-- Swipe text -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="14dp"
+                android:text="Vuốt lên để tắt"
+                android:textSize="14sp"
+                android:textColor="#66FFFFFF"
+                android:letterSpacing="0.06"
+                android:textStyle="bold" />
+
+            <!-- Progress bar -->
+            <FrameLayout
+                android:layout_width="110dp"
+                android:layout_height="3dp"
+                android:background="@drawable/progress_bar_bg">
+
+                <View
+                    android:id="@+id/progressFill"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/progress_fill_bg" />
+            </FrameLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+</RelativeLayout>

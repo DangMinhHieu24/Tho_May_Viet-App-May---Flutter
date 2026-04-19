@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:home/presentation/widgets/home_app_bar.dart';
 import 'package:home/presentation/widgets/recent_customers_section.dart';
 import 'package:home/presentation/widgets/measurement_input_section.dart';
@@ -7,6 +8,8 @@ import 'package:home/presentation/widgets/bottom_nav_bar.dart';
 import 'package:home/presentation/pages/measurement_dashboard_page.dart';
 import 'package:home/presentation/pages/reminder_page.dart';
 import 'package:home/presentation/pages/profile_page.dart';
+import '../bloc/home_bloc.dart';
+import '../bloc/home_event.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -17,6 +20,12 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   int _selectedTab = 0;
+
+  void _navigateToCustomerList() {
+    setState(() {
+      _selectedTab = 1;
+    });
+  }
 
   Widget _buildHomeContent() {
     return Stack(
@@ -162,7 +171,9 @@ class _HomePageState extends State<HomePage> {
                   },
                 ),
                 const SizedBox(height: 24),
-                const MeasurementInputSection(),
+                MeasurementInputSection(
+                  onCustomerSaved: _navigateToCustomerList,
+                ),
                 const SizedBox(height: 24),
                 const PromotionBanner(),
                 const SizedBox(height: 100),
@@ -178,7 +189,7 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     final body = switch (_selectedTab) {
       0 => _buildHomeContent(),
-      1 => const MeasurementDashboardPage(),
+      1 => const MeasurementDashboardPage(key: ValueKey('dashboard')),
       2 => const ReminderPage(),
       3 => const ProfilePage(),
       _ => _buildHomeContent(),
@@ -194,6 +205,10 @@ class _HomePageState extends State<HomePage> {
           setState(() {
             _selectedTab = index;
           });
+          // Reload customers when switching to dashboard tab
+          if (index == 1) {
+            context.read<HomeBloc>().add(LoadRecentCustomers());
+          }
         },
       ),
     );

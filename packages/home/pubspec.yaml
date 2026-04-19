@@ -30,6 +30,9 @@ dependencies:
   flutter_local_notifications: ^17.2.3
   timezone: ^0.9.4
   flutter_timezone: ^4.1.1
+  
+  # Alarm features
+  vibration: ^2.0.0
 
 dev_dependencies:
   flutter_test:
